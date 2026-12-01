@@ -78,6 +78,16 @@
         margin-left: 75px;
     }
 
+    /* 数据更新时间：dataUpdateTime 为毫秒时间戳，缺失时不渲染 */
+    .update-time {
+        font-size: 18px;
+        color: #909399;
+        font-weight: normal;
+        text-align: left;
+        margin-left: 75px;
+        margin-top: 6px;
+    }
+
     .number {
         font-size: 50px;
         color: #6a11cb;
@@ -202,6 +212,12 @@
                 {% else %}
                     <div class="in-port" style="color: red;">
                         未授权
+                    </div>
+                {% endif %}
+
+                {% if data['dataUpdateTime'] %}
+                    <div class="update-time">
+                        数据更新时间：{{ time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(data['dataUpdateTime'] / 1000)) }}
                     </div>
                 {% endif %}
 

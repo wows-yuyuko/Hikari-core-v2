@@ -48,6 +48,14 @@
         box-shadow: 0 2px 12px rgba(200, 190, 255, 0.15);
     }
 
+    /* 数据更新时间：跟在授权状态后面、同一行内；dataUpdateTime 为毫秒时间戳，缺失时不渲染 */
+    .auth-status .update-time {
+        margin-left: 24px;
+        font-size: 22px;
+        font-weight: normal;
+        color: #909399;
+    }
+
     .box-info {
         color: #767171;
         margin: 30px 50px;
@@ -246,6 +254,9 @@
                 <span>授权状态：</span><span style="color: #47A123; font-weight: bold;">已授权</span>
             {% else %}
                 <span>授权状态：</span><span style="color: #E60000; font-weight: bold;">未授权</span>
+            {% endif %}
+            {% if data['dataUpdateTime'] %}
+                <span class="update-time">数据更新时间：{{ time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(data['dataUpdateTime'] / 1000)) }}</span>
             {% endif %}
         </div>
 
