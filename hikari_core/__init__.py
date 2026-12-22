@@ -101,8 +101,11 @@ async def init_hikari_no_output(
             return hikari
         if hikari.Function in Ignore_List:
             return hikari.error('该功能已被禁用')
-        hikari: Hikari_Model = await hikari.Function(hikari)
-        return hikari
+        result = await hikari.Function(hikari)
+        if result is None:  # handler 漏 return 的兜底：不能把 None 抛给接入端
+            logger.error(f'Hikari-core: 功能函数 {getattr(hikari.Function, "__name__", hikari.Function)} 未返回 Hikari_Model')
+            return hikari.error('处理结果异常，请联系开发者')
+        return result
     except ValidationError:
         logger.error(traceback.format_exc())
         return Hikari_Model().error('参数校验错误，请联系开发者确认入参是否符合Model')

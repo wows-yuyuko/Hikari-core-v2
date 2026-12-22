@@ -104,6 +104,9 @@ async def change_BindInfo(hikari: Hikari_Model) -> Hikari_Model:
             return hikari.success(
                 f"切换绑定成功,当前绑定账号{selected['server']}：{selected['userName']}"
             )
+        return hikari
+    # Status == 'wait' 但没带序号（回调未回填）：兜底，不能隐式返回 None
+    return hikari.error('请选择正确的序号')
 
 
 @handle_yuyuko_errors()
@@ -143,6 +146,8 @@ async def delete_BindInfo(hikari: Hikari_Model) -> Hikari_Model:
             )
         else:
             return hikari.failed(f"{result['message']}")
+    # Status == 'wait' 但没带序号（回调未回填）：兜底，不能隐式返回 None
+    return hikari.error('请选择正确的序号')
 
 
 @handle_yuyuko_errors()
