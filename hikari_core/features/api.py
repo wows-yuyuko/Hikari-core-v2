@@ -15,7 +15,7 @@ from hikari_core.core.http_client import (
     recreate_client_wg,
     recreate_client_yuyuko,
 )
-from hikari_core.core.http_error_handler import handle_yuyuko_errors
+from hikari_core.core.http_error_handler import handle_yuyuko_errors, parse_response, fail_response
 from hikari_core.core.model import Hikari_Model, ShipInfo
 
 
@@ -25,8 +25,11 @@ async def get_nation_list(hikari: Hikari_Model):
         url = f'{hikari_config.yuyuko_url}/public/wows/encyclopedia/nation/list'
         client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
         resp = await client_yuyuko.get(url, timeout=20)
-        result = json.loads(resp.content)
-        for nation in result['data']:
+        result = parse_response(resp)
+        if result.get('code') != 200:
+            logger.error(f'yuyuko 请求失败 url={url} code={result.get("code")} message={result.get("message")}')
+            return ''
+        for nation in result.get('data') or []:
             msg: str = msg + f"{nation['cn']}：{nation['nation']}\n"
         return msg
     except PoolTimeout:
@@ -50,13 +53,14 @@ async def get_ship_name(hikari: Hikari_Model):
     url = f'{hikari_config.yuyuko_url}/public/wows/encyclopedia/ship/search'
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.get(url, params=params, timeout=20)
-    result = json.loads(resp.content)
-    if result['data']:
+    result = parse_response(resp)
+    if result.get('code') != 200:
+        return fail_response(hikari, resp, result, url)
+    if result.get('data'):
         for ship in result['data']:
             msg += f"{ship['nameCn']}：{ship['nameEnglish']}\n"
         return hikari.success(msg)
-    else:
-        return hikari.failed('没有符合的船只')
+    return hikari.failed('没有符合的船只')
 
 
 async def get_ship_byName(hikari: Hikari_Model) -> List:
@@ -72,7 +76,7 @@ async def get_ship_byName(hikari: Hikari_Model) -> List:
         params = {'country': '', 'level': '', 'shipName': ship_name, 'shipType': '', 'groupType': 'default'}
         client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
         resp = await client_yuyuko.get(url, params=params, timeout=20)
-        result = json.loads(resp.content)
+        result = parse_response(resp)
         if result.get('code') == 200 and result.get('data'):
             code_data = result['data']
             # 转换为 ShipInfo 对象列表
@@ -84,8 +88,9 @@ async def get_ship_byName(hikari: Hikari_Model) -> List:
                 return [ship_list[ship_name_select_index - 1]]
 
             return ship_list
-        else:
-            return []
+        if result.get('code') != 200:
+            fail_response(hikari, resp, result, url)  # 失败原因透出给调用方
+        return []
     except PoolTimeout:
         await recreate_client_yuyuko()
 
@@ -103,9 +108,9 @@ async def get_user_ship_byName(hikari: Hikari_Model) -> List:
         params = {'country': '', 'level': '', 'shipName': ship_name, 'shipType': '', 'groupType': 'default'}
         client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
         resp = await client_yuyuko.get(url, params=params, timeout=20)
-        result = json.loads(resp.content)
+        result = parse_response(resp)
         if result.get('code') == 200:
-            code_data = result['data']
+            code_data = result.get('data') or []
             # 转换为 ShipInfo 对象列表
             ship_list = []
             for ship_dict in code_data:
@@ -115,7 +120,7 @@ async def get_user_ship_byName(hikari: Hikari_Model) -> List:
                 return [ship_list[ship_name_select_index - 1]]
             return ship_list
         else:
-            hikari.failed(result['message'])
+            fail_response(hikari, resp, result, url)
             return []
     except PoolTimeout:
         await recreate_client_yuyuko()
@@ -134,11 +139,11 @@ async def get_AccountIdByName(hikari: Hikari_Model, server: str, name: str) -> i
         params = {'userName': name, 'one': True}
         client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
         resp = await client_yuyuko.post(url, json=params, timeout=20)
-        result = json.loads(resp.content)
+        result = parse_response(resp)
         if result['code'] == 200 and result['data']:
             return int(result['data'][0]['accountId'])
         # 只把状态落到 hikari 上，返回值必须是 None —— 交回模型会引发自引用
-        hikari.failed(result['message'])
+        fail_response(hikari, resp, result, url)
         return None
     except PoolTimeout:
         await recreate_client_yuyuko()
@@ -153,10 +158,12 @@ async def get_ClanIdByName(hikari: Hikari_Model, server: str, tag: str):
         }
         client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
         resp = await client_yuyuko.get(url, params=params, timeout=20)
-        result = json.loads(resp.content)
+        result = parse_response(resp)
         if result['code'] == 200 and result['data']:
             return result['data']
         else:
+            if result['code'] != 200:
+                fail_response(hikari, resp, result, url)  # 记日志，调用方仍按「找不到」处理
             return None
     except PoolTimeout:
         await recreate_client_yuyuko()
@@ -169,7 +176,7 @@ async def check_yuyuko_cache(hikari: Hikari_Model, server, id):
         params = {'accountId': id, 'server': server}
         client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
         resp = await client_yuyuko.post(yuyuko_cache_url, json=params, timeout=5)
-        result = json.loads(resp.content)
+        result = parse_response(resp)
         cache_data = {}
         if result['code'] == 201:
             if 'DEV' in result['data']:
@@ -184,7 +191,7 @@ async def check_yuyuko_cache(hikari: Hikari_Model, server, id):
             data_base64 = b64encode(gzip.compress(json.dumps(cache_data))).decode()
             params['data'] = data_base64
             resp = await client_yuyuko.post(yuyuko_cache_url, json=params, timeout=5)
-            result = json.loads(resp.content)
+            result = parse_response(resp)
             logger.success(result)
             if result['code'] == 200:
                 return True

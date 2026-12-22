@@ -1,8 +1,6 @@
-import json
-
 from hikari_core.core.config import hikari_config
 from hikari_core.core.http_client import get_client_yuyuko
-from hikari_core.core.http_error_handler import handle_yuyuko_errors
+from hikari_core.core.http_error_handler import handle_yuyuko_errors, parse_response, fail_response
 from hikari_core.core.model import Hikari_Model
 from hikari_core.core.template_registry import Templates
 
@@ -25,11 +23,11 @@ async def get_CwRank(hikari: Hikari_Model) -> Hikari_Model:
     }
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.get(url, params=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     hikari.Output.Yuyuko_Code = result['code']
     if result['code'] == 200 and result['data']:
         Templates.CW_RANK.apply_to(hikari)
         result_data = {'data': result['data'], 'server': hikari.Input.Server, 'season': hikari.Input.CwSeasonId}
         return hikari.success(result_data)
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)

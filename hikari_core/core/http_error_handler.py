@@ -4,6 +4,7 @@
 模式集中到一处，通过装饰器参数区分不同的 recreate_client 函数。
 """
 
+import json
 import inspect
 import traceback
 from asyncio.exceptions import TimeoutError
@@ -134,3 +135,51 @@ def handle_yuyuko_errors(
         return wrapper
 
     return decorator
+
+
+def _response_text(resp) -> str:
+    """取响应正文（容错：bytes / str / 没有 content 的桩对象）。"""
+    raw = getattr(resp, 'content', None)
+    if isinstance(raw, (bytes, bytearray)):
+        return raw.decode('utf-8', errors='replace')
+    if raw is not None:
+        return str(raw)
+    return str(getattr(resp, 'text', '') or '')
+
+
+def parse_response(resp) -> dict:
+    """把响应体解析成 dict（替代裸 json.loads），保证 code / message 可读。
+
+    - 非 JSON / 非对象（网关错误页、空响应）→ 用 HTTP 状态 + 正文片段构造错误结构；
+    - 对象缺 code（如 Spring @Validated 400 的 status/error/path）→ 用 HTTP 状态补齐；
+    - 对象缺 message → 依次退到 error / detail / 正文片段。
+    """
+    status = getattr(resp, 'status_code', None)
+    text = _response_text(resp)
+    try:
+        data = json.loads(text)
+    except Exception:
+        data = None
+    if not isinstance(data, dict):
+        return {
+            'code': status if isinstance(status, int) else 0,
+            'message': f'非 JSON 响应(HTTP {status}): {text[:200]}',
+            'data': None,
+        }
+    if 'code' not in data:
+        data['code'] = status if isinstance(status, int) else 0
+    if not data.get('message'):
+        data['message'] = str(data.get('error') or data.get('detail') or f'HTTP {status} 响应无 message: {text[:200]}')
+    data.setdefault('data', None)
+    return data
+
+
+def fail_response(hikari: Hikari_Model, resp, result: dict, url: str = '') -> Hikari_Model:
+    """非成功响应统一收口：打 error 日志（URL / HTTP / code / message / 正文）并返回 failed。"""
+    status = getattr(resp, 'status_code', None)
+    message = str(result.get('message') or f'HTTP {status} 请求失败')
+    logger.error(
+        f'yuyuko 请求失败 url={url} http={status} code={result.get("code")} '
+        f'message={message} body={_response_text(resp)[:500]}'
+    )
+    return hikari.failed(message)

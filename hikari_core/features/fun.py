@@ -3,11 +3,9 @@
 由原 ``hikari_core/game/`` 下的 ban_search / box_check / roll / sx 四个小文件合并而来。
 """
 
-import json
-
 from hikari_core.core.config import hikari_config
 from hikari_core.core.http_client import get_client_yuyuko
-from hikari_core.core.http_error_handler import handle_yuyuko_errors
+from hikari_core.core.http_error_handler import handle_yuyuko_errors, parse_response, fail_response
 from hikari_core.core.model import Hikari_Model
 from hikari_core.core.template_registry import Templates
 from hikari_core.features.api import get_AccountIdByName
@@ -57,7 +55,7 @@ async def get_BanInfo(hikari: Hikari_Model) -> Hikari_Model:
     url = f'{hikari_config.yuyuko_url}/public/wows/ban/cn/user'
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.post(url, json={'accountId': hikari.Input.AccountId}, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     hikari.Output.Yuyuko_Code = result['code']
     if result['code'] == 200 and result['data']:
         hikari = Templates.WWS_BAN.apply_to(hikari)
@@ -66,7 +64,7 @@ async def get_BanInfo(hikari: Hikari_Model) -> Hikari_Model:
         hikari = Templates.WWS_UNBAN.apply_to(hikari)
         return hikari.success(result['data'])
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)
 
 
 @handle_yuyuko_errors()
@@ -89,7 +87,7 @@ async def check_christmas_box(hikari: Hikari_Model) -> Hikari_Model:
         params = {'server': hikari.Input.Platform, 'accountId': hikari.Input.PlatformId}
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.get(url, params=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     hikari.Output.Yuyuko_Code = result['code']
     if result['code'] == 200 and result['data']:
         # 接口返回的分组内顺序不固定，这里统一排序：
@@ -100,7 +98,7 @@ async def check_christmas_box(hikari: Hikari_Model) -> Hikari_Model:
         hikari = Templates.WWS_BOX_CHRISTMAS.apply_to(hikari)
         return hikari.success(result['data'])
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)
 
 
 @handle_yuyuko_errors()
@@ -123,11 +121,11 @@ async def roll_ship(hikari: Hikari_Model):
     url = f'{hikari_config.yuyuko_url}/public/wows/roll/ship/roll'
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.post(url, json=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     if result['code'] == 200 and result['data']:
         return hikari.success(f"本次roll到了{result['data']['shipNameCn']}")
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)
 
 
 @handle_yuyuko_errors()
@@ -150,10 +148,10 @@ async def get_sx_info(hikari: Hikari_Model) -> Hikari_Model:
         params = {'server': hikari.Input.Platform, 'accountId': hikari.Input.PlatformId}
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.get(url, params=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     hikari.Output.Yuyuko_Code = result['code']
     if result['code'] == 200 and result['data']:
         hikari = Templates.WWS_SX.apply_to(hikari)
         return hikari.success(result['data'])
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)

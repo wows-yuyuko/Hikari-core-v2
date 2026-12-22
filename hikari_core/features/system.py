@@ -19,7 +19,7 @@ from hikari_core.core.cache_utils import get_cache_file, get_cache_file_str
 from hikari_core.core.config import hikari_config
 from hikari_core.core.constants import template_path
 from hikari_core.core.http_client import get_client_default
-from hikari_core.core.http_error_handler import handle_yuyuko_errors
+from hikari_core.core.http_error_handler import handle_yuyuko_errors, parse_response
 from hikari_core.core.model import Hikari_Model
 from hikari_core.core.template_registry import Templates
 
@@ -65,7 +65,9 @@ async def check_version(hikari: Hikari_Model):
     url = 'https://benx1n.oss-cn-beijing.aliyuncs.com/version.json'
     client_default = await get_client_default()
     resp = await client_default.get(url, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
+    if not isinstance(result.get('data'), list):
+        return hikari.error(f'检查更新失败：{result.get("message")}')
     match, msg = False, '发现新版本'
     for each in result['data']:
         if each['version'] > __version__:

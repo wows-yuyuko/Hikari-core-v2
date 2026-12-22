@@ -1,8 +1,6 @@
-import json
-
 from hikari_core.core.config import hikari_config
 from hikari_core.core.http_client import get_client_yuyuko
-from hikari_core.core.http_error_handler import handle_yuyuko_errors
+from hikari_core.core.http_error_handler import handle_yuyuko_errors, parse_response, fail_response
 from hikari_core.core.model import Hikari_Model
 from hikari_core.core.template_registry import Templates
 from hikari_core.features.api import get_AccountIdByName
@@ -17,7 +15,7 @@ async def get_BindInfo(hikari: Hikari_Model) -> Hikari_Model:
     params = {'platformType': hikari.Input.Platform, 'platformId': hikari.Input.PlatformId}
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.get(url, params=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     if result['code'] == 200 and result['message'] == 'success':
         if result['data']:
             hikari = Templates.BIND_LIST.apply_to(hikari)
@@ -25,7 +23,7 @@ async def get_BindInfo(hikari: Hikari_Model) -> Hikari_Model:
         else:
             return hikari.failed('该用户似乎还没绑定窝窝屎账号')
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)
 
 
 @handle_yuyuko_errors()
@@ -45,11 +43,11 @@ async def set_BindInfo(hikari: Hikari_Model) -> Hikari_Model:
     params = {'platformType': hikari.Input.Platform, 'platformId': hikari.Input.PlatformId, 'accountId': hikari.Input.AccountId, 'server': hikari.Input.Server}
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.post(url, json=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     if result['code'] == 200 and result['message'] == 'success':
         return hikari.success('绑定成功')
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)
 
 
 # 防止混淆纯数字名与AID，单独添加特殊绑定指令
@@ -62,11 +60,11 @@ async def set_special_BindInfo(hikari: Hikari_Model) -> Hikari_Model:
     params = {'platformType': hikari.Input.Platform, 'platformId': hikari.Input.PlatformId, 'accountId': hikari.Input.AccountId, 'server': hikari.Input.Server}
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.post(url, json=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     if result['code'] == 200 and result['message'] == 'success':
         return hikari.success('绑定成功')
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)
 
 
 @handle_yuyuko_errors()
@@ -139,13 +137,13 @@ async def delete_BindInfo(hikari: Hikari_Model) -> Hikari_Model:
         params = {'platformType': hikari.Input.Platform, 'platformId': hikari.Input.PlatformId, 'accountId': hikari.Input.AccountId, 'server': selected['server']}
         client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
         resp = await client_yuyuko.request('DELETE', url=url, json=params, timeout=20)
-        result = json.loads(resp.content)
+        result = parse_response(resp)
         if result['code'] == 200 and result['message'] == 'success':
             return hikari.success(
                 f"删除绑定成功，删除的账号为{selected['server']}：{selected['userName']}"
             )
         else:
-            return hikari.failed(f"{result['message']}")
+            return fail_response(hikari, resp, result, url)
     # Status == 'wait' 但没带序号（回调未回填）：兜底，不能隐式返回 None
     return hikari.error('请选择正确的序号')
 
@@ -167,7 +165,7 @@ async def get_DefaultBindInfo(hikari: Hikari_Model, platformType, platformId):
     }
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.get(url, params=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     if result['code'] == 200 and result['message'] == 'success':
         if result['data']:
             for each in result['data']:
@@ -203,12 +201,12 @@ async def update_user_cache(hikari: Hikari_Model) -> Hikari_Model:
 
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.get(url, params=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
 
     if result['code'] == 200 and result['message'] == 'success':
         return hikari.success('已更新用户缓存')
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)
 
 
 async def _resolve_platform_target(hikari: Hikari_Model):

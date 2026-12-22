@@ -1,8 +1,6 @@
-import json
-
 from hikari_core.core.config import hikari_config
 from hikari_core.core.http_client import get_client_yuyuko
-from hikari_core.core.http_error_handler import handle_yuyuko_errors
+from hikari_core.core.http_error_handler import handle_yuyuko_errors, parse_response, fail_response
 from hikari_core.core.model import Hikari_Model
 from hikari_core.core.template_registry import Templates
 from hikari_core.features.api import get_AccountIdByName
@@ -44,10 +42,10 @@ async def get_RecentsInfo(hikari: Hikari_Model) -> Hikari_Model:
     print(params)
     client_yuyuko = await get_client_yuyuko(hikari.UserInfo)
     resp = await client_yuyuko.get(url, params=params, timeout=20)
-    result = json.loads(resp.content)
+    result = parse_response(resp)
     hikari.Output.Yuyuko_Code = result['code']
     if result['code'] == 200:
         hikari = Templates.WWS_INFO_RECENTS.apply_to(hikari)
         return hikari.success(result['data'])
     else:
-        return hikari.failed(f"{result['message']}")
+        return fail_response(hikari, resp, result, url)
