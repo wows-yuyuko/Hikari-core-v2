@@ -98,6 +98,29 @@ def compat_tables() -> dict:
     }
 
 
+# 文本里能开新标签 / 闭合属性的字符。▍不转义 `&`：图片地址会放进 <style> 的 url(...)，
+# 那里不解析字符引用，`&amp;` 会让头像/背景图失效（与 hikari-render.js 关掉 autoescape 同一原因）；
+# 只要 `<` `>` 和引号变成了字符引用，剩下的 `&` 拼不出新标签。
+_HTML_UNSAFE = str.maketrans({'<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})
+
+
+def escape_data(value):
+    """递归转义渲染数据里的字符串，返回新对象（不改调用方的数据）。
+
+    ▍为什么要转义：模板是关着 autoescape 渲染的，而数据里有玩家能自己写的文本
+      （昵称、公会名、公会简介…），原样拼进页面会被当成页面代码而不是文字。
+    ▍为什么放在 Python 侧：模板和 hikari-render.js 会被 OSS 清单整份覆盖
+      （features/system.py 的 update_template），写在那边会被旧版本冲掉。
+    """
+    if isinstance(value, str):
+        return value.translate(_HTML_UNSAFE)
+    if isinstance(value, dict):
+        return {key: escape_data(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [escape_data(item) for item in value]
+    return value
+
+
 def build_payload(
     entry: str,
     data,
@@ -123,7 +146,7 @@ def build_payload(
     payload = {
         'entry': entry,
         'templates': collect_templates(entry, base),
-        'data': data,
+        'data': escape_data(data),
         'assetBase': asset_base or base.as_uri(),
         # 顶层文件（echarts.js / main-v6.js / 各 css 都在这一层）。目录本身不在清单里。
         'assets': sorted(item.name for item in base.iterdir() if item.is_file()),

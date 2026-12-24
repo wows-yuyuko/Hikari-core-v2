@@ -4,6 +4,7 @@ import os
 import subprocess
 import time
 import traceback
+import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -15,7 +16,7 @@ from loguru import logger
 
 from hikari_core import __version__
 from hikari_core.core.admin import is_admin
-from hikari_core.core.cache_utils import get_cache_file, get_cache_file_str
+from hikari_core.core.cache_utils import get_cache_file
 from hikari_core.core.config import hikari_config
 from hikari_core.core.constants import template_path
 from hikari_core.core.http_client import get_client_default
@@ -152,6 +153,16 @@ def _iter_manifest(manifest) -> dict:
     return entries
 
 
+def _replace_file(target: Path, content: bytes) -> None:
+    """先写同目录临时文件再整体替换：中途失败或同时有人在读，都不会留下半截文件。"""
+    part = target.with_name(f'{target.name}.{uuid.uuid4().hex}.part')
+    try:
+        part.write_bytes(content)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def update_template() -> bool:
     """从 OSS 清单更新模板（含 partials 子目录与浏览器端渲染资源）。
 
@@ -161,6 +172,7 @@ def update_template() -> bool:
     try:
         with httpx.Client() as client:
             resp = client.get(TEMPLATE_MANIFEST_URL, timeout=20)
+            resp.raise_for_status()
             entries = _iter_manifest(json.loads(resp.content))
             if not entries:
                 logger.error('模板清单为空或格式不认识，本次不更新')
@@ -169,13 +181,18 @@ def update_template() -> bool:
             for name, file_url in entries.items():
                 target = template_path / name
                 try:
-                    content = client.get(file_url, timeout=15).content
+                    file_resp = client.get(file_url, timeout=15)
+                    # 404/503 的响应体是错误页，绝不能当模板写盘；空文件同理
+                    file_resp.raise_for_status()
+                    content = file_resp.content
+                    if not content:
+                        raise ValueError('下载到的内容为空')
                     # 内容没变就别写：这套清单每 4 小时跑一次，全量重写只会白折腾磁盘
                     if target.exists() and target.read_bytes() == content:
                         unchanged += 1
                         continue
                     target.parent.mkdir(parents=True, exist_ok=True)   # partials/ 这类子目录
-                    target.write_bytes(content)
+                    _replace_file(target, content)
                     written += 1
                 except Exception as e:                                 # noqa: BLE001
                     failed += 1
@@ -221,7 +238,7 @@ def update_ship_cache() -> bool:
     except Exception as e:
         logger.warning(f'本地战舰 hash 读取失败，将全量下载: {e}')
 
-    ship_hash_new_json = get_all_ship_cache_hash_json(get_cache_file_str())
+    ship_hash_new_json = get_all_ship_cache_hash_json()
     if not ship_hash_new_json:
         logger.error('获取远端战舰 hash 失败，本次跳过更新（沿用本地缓存）')
         return False
@@ -229,16 +246,29 @@ def update_ship_cache() -> bool:
     remote_dict = {item["key"]: item["value"] for item in ship_hash_new_json}
     files_to_download = []
     for filename, remote_hash in remote_dict.items():
-        if filename not in local_dict or local_dict[filename] != remote_hash:
+        # 文件不在也要下：旧版本会在下载失败时照样记下新 hash，只比 hash 永远补不回来
+        if local_dict.get(filename) != remote_hash or not (base_path / os.path.basename(filename)).exists():
             files_to_download.append(filename)
-    for filename in files_to_download:
-        write_ship_cache(base_path,f"https://v3-api.wows.shinoaki.com/nahida-static/ship_cache/{filename}")
+    failed = {
+        filename for filename in files_to_download
+        if not write_ship_cache(base_path, f"https://v3-api.wows.shinoaki.com/nahida-static/ship_cache/{filename}")
+    }
+    # 下载完再记 hash，且只记成功的；失败的不写进去，下次更新会重新下载
+    saved = [item for item in ship_hash_new_json if item["key"] not in failed]
+    try:
+        _replace_file(get_cache_file() / 'ship_cache_hash.json', json.dumps(saved, ensure_ascii=False).encode('utf-8'))
+    except OSError as e:
+        logger.error(f'写入战舰 hash 失败，下次更新会重新比对: {e}')
+        return False
+    if failed:
+        logger.error(f'更新战舰资源：{len(files_to_download)} 个待更新，{len(failed)} 个下载失败，下次更新会重试')
+        return False
     logger.info("更新战舰资源完成")
     return True
 
-def get_all_ship_cache_hash_json(dir: str):
+def get_all_ship_cache_hash_json():
+    """取远端战舰 hash 清单；失败返回 None。只负责取，落盘由 update_ship_cache 在下载完成后做。"""
     try:
-        file_json = Path(dir) / 'ship_cache_hash.json'
         url = f'https://v3-api.wows.shinoaki.com/nahida-static/ship_cache/ship_cache_hash.json'
         with httpx.Client() as client:
             resp = client.get(url, timeout=20)
@@ -247,9 +277,6 @@ def get_all_ship_cache_hash_json(dir: str):
         if not isinstance(data, list):
             logger.error(f'远端战舰 hash 格式异常（期望 list，实际 {type(data).__name__}）: {url}')
             return None
-        # 解析成功后再落盘，避免把网关返回的 HTML 错误页写成 hash 文件
-        with open(file_json, 'wb') as f:
-            f.write(resp.content)
         return data
     except Exception as e:
         logger.error(f'获取远端战舰 hash 失败: {url} -> {e}')
@@ -310,6 +337,8 @@ def _download_file(url: str, file_path: Path) -> bool:
         file_path: 保存路径
 
     """
+    # 先下到临时文件，完整了再替换：下载中断不会毁掉原来能用的文件
+    part_path = file_path.with_name(f'{file_path.name}.{uuid.uuid4().hex}.part')
     try:
         # 使用httpx异步下载
         with httpx.Client() as client:
@@ -320,12 +349,13 @@ def _download_file(url: str, file_path: Path) -> bool:
                 file_path.parent.mkdir(parents=True, exist_ok=True)
 
                 # 写入文件（使用Path对象打开文件）
-                with file_path.open('wb') as f:
+                with part_path.open('wb') as f:
                     for chunk in response.iter_bytes():
                         f.write(chunk)
 
         # 验证文件是否成功下载
-        if file_path.exists() and file_path.stat().st_size > 0:
+        if part_path.stat().st_size > 0:
+            os.replace(part_path, file_path)
             # 更新文件时间戳为当前时间
             current_time = time.time()
             os.utime(str(file_path), (current_time, current_time))
@@ -349,6 +379,8 @@ def _download_file(url: str, file_path: Path) -> bool:
     except Exception as e:
         logger.error(f"下载失败: {e}")
         return False
+    finally:
+        part_path.unlink(missing_ok=True)
 
 
 def extract_zip(zip_path: Path, base_path: Path) -> bool:
